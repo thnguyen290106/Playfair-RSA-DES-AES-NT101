@@ -1,0 +1,477 @@
+<!--
+    Màn hình DES: hai tab theo đúng thứ tự xử lý của thuật toán — khoá & sinh 16 khoá con trước,
+    mã hoá/giải mã & vết 16 vòng Feistel + 8 hộp S-box sau.
+-->
+<UserControl x:Class="RSA_Playfair_NT101.UI.Views.DesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+
+    <UserControl.Resources>
+        <!-- Ô bit trên lưới 8×8 của khoá 64-bit: cột 8 (bit chẵn lẻ) tô màu riêng. -->
+        <Style x:Key="DesBitCellBox" TargetType="Border">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Margin" Value="2" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{StaticResource PrimaryTintBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderStrongBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsParityBit}" Value="True">
+                    <Setter Property="Background" Value="{StaticResource WarningTintBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource WarningBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="32,26,32,20">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="DES" Style="{StaticResource DisplayText}" />
+            <TextBlock Style="{StaticResource BodyText}" Margin="0,6,0,0" MaxWidth="920"
+                       HorizontalAlignment="Left"
+                       Text="Chuẩn mã khối đối xứng 64 bit. Khoá nhập vào dài 64 bit nhưng chỉ 56 bit có tác dụng, vì PC-1 bỏ 8 bit kiểm tra chẵn lẻ. Mỗi khối đi qua mạng Feistel 16 vòng. Văn bản dài được đệm PKCS#7 rồi mã hoá từng khối độc lập (ECB)." />
+        </StackPanel>
+
+        <TabControl Style="{StaticResource SubTabControl}" Margin="0,16,0,0">
+
+            <!-- ==================================================== 1. Khoá & Khoá con -->
+            <TabItem Header="1 · Khoá &amp; Khoá con">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel MaxWidth="1120" HorizontalAlignment="Left" Margin="0,0,0,10">
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Khoá bí mật 64 bit (8 byte)" Style="{StaticResource SectionText}" />
+
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <TextBlock Text="Định dạng" Style="{StaticResource FieldLabel}" />
+                                    <RadioButton GroupName="DesKeyFormat" Style="{StaticResource SegmentChip}"
+                                                 Content="Hex (16 ký tự)"
+                                                 IsChecked="{Binding KeyFormat, Converter={StaticResource ValueEquals}, ConverterParameter=Hex}" />
+                                    <RadioButton GroupName="DesKeyFormat" Style="{StaticResource SegmentChip}"
+                                                 Content="Chuỗi UTF-8 (8 byte)"
+                                                 IsChecked="{Binding KeyFormat, Converter={StaticResource ValueEquals}, ConverterParameter=TextUtf8}" />
+                                </StackPanel>
+
+                                <TextBlock Text="Giá trị khoá" Style="{StaticResource FieldLabel}"
+                                           HorizontalAlignment="Left" Margin="0,12,0,4" />
+                                <TextBox Style="{StaticResource MonoLineBox}" Height="42"
+                                         Text="{Binding KeyInput, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,0"
+                                           Text="{Binding KeyInputHint}" />
+
+                                <WrapPanel Margin="0,12,0,0">
+                                    <Button Content="Sinh khoá ngẫu nhiên" Style="{StaticResource PrimaryButton}"
+                                            Margin="0,0,8,8" Command="{Binding GenerateRandomKeyCommand}" />
+                                    <Button Content="Lưu khoá ra file" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Command="{Binding SaveKeyFileCommand}" />
+                                    <Button Content="Tải khoá từ file" Style="{StaticResource GhostButton}"
+                                            Margin="0,0,8,8" Command="{Binding LoadKeyFileCommand}" />
+                                </WrapPanel>
+
+                                <TextBlock Text="{Binding KeyStatus}" Style="{StaticResource CaptionText}"
+                                           Margin="0,2,0,0"
+                                           Visibility="{Binding KeyStatus, Converter={StaticResource EmptyToCollapsed}}" />
+
+                                <Border Style="{StaticResource DangerBanner}" Margin="0,8,0,0"
+                                        Visibility="{Binding KeyError, Converter={StaticResource EmptyToCollapsed}}">
+                                    <TextBlock Text="{Binding KeyError}" Style="{StaticResource ErrorText}" />
+                                </Border>
+
+                                <ContentControl Style="{StaticResource MarchingInfoBanner}" Margin="0,12,0,0">
+                                    <TextBlock Style="{StaticResource BodyText}" Text="{Binding KeyNotes}" />
+                                </ContentControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Lưới bit 8×8 + kết quả PC-1: dùng ContentControl để không sinh binding lỗi khi khoá đang nhập sai. -->
+                        <ContentControl Content="{Binding KeySchedule}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Lưới 64 bit khoá đầu vào và phép chọn PC-1 (64 → 56 bit)"
+                                                       Style="{StaticResource SectionText}" />
+                                            <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,12"
+                                                       Text="Mỗi hàng là 1 byte. PC-1 bỏ cả cột thứ 8 (8 bit kiểm tra chẵn lẻ), rồi hoán vị 56 bit còn lại thành hai nửa C₀ và D₀, mỗi nửa 28 bit." />
+
+                                            <WrapPanel>
+                                                <StackPanel Margin="0,0,24,10">
+                                                    <ItemsControl ItemsSource="{Binding DataContext.KeyBitCells, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                  HorizontalAlignment="Left">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <UniformGrid Columns="8" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Style="{StaticResource DesBitCellBox}">
+                                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                        <TextBlock Text="{Binding BitPosition}"
+                                                                                   FontSize="9.5"
+                                                                                   Foreground="{StaticResource TextMutedBrush}"
+                                                                                   HorizontalAlignment="Center" />
+                                                                        <TextBlock Text="{Binding BitValue}"
+                                                                                   Style="{StaticResource MonoText}"
+                                                                                   FontSize="13.5" FontWeight="Bold"
+                                                                                   HorizontalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+
+                                                    <TextBlock Style="{StaticResource CaptionText}" Margin="2,8,0,0">
+                                                        <Run Text="■" Foreground="{StaticResource PrimaryBrush}" />
+                                                        <Run Text="56 bit đi vào PC-1" />
+                                                        <Run Text="   ■" Foreground="{StaticResource WarningBrush}" />
+                                                        <Run Text="8 bit chẵn lẻ bị loại (vị trí 8, 16, …, 64)" />
+                                                    </TextBlock>
+                                                </StackPanel>
+
+                                                <StackPanel MinWidth="320" MaxWidth="520">
+                                                    <TextBlock Text="Khoá 64 bit (Hex)" Style="{StaticResource FieldLabel}"
+                                                               HorizontalAlignment="Left" Margin="0,0,0,4" />
+                                                    <TextBox Style="{StaticResource ReadOnlyValue}"
+                                                             Text="{Binding RawKeyHex, Mode=OneWay}" />
+
+                                                    <TextBlock Text="8 bit chẵn lẻ bị loại bỏ" Style="{StaticResource FieldLabel}"
+                                                               HorizontalAlignment="Left" Margin="0,2,0,4" />
+                                                    <TextBox Style="{StaticResource ReadOnlyValue}"
+                                                             Text="{Binding ParitySummary, Mode=OneWay}" />
+
+                                                    <TextBlock Text="K′ sau PC-1 (56 bit, Hex)" Style="{StaticResource FieldLabel}"
+                                                               HorizontalAlignment="Left" Margin="0,2,0,4" />
+                                                    <TextBox Style="{StaticResource ReadOnlyValue}"
+                                                             Text="{Binding Permuted56Hex, Mode=OneWay}" />
+
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="12" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel Grid.Column="0">
+                                                            <TextBlock Text="C₀ (28 bit đầu)" Style="{StaticResource FieldLabel}"
+                                                                       HorizontalAlignment="Left" Margin="0,2,0,4" />
+                                                            <TextBox Style="{StaticResource ReadOnlyValue}"
+                                                                     Text="{Binding C0Hex, Mode=OneWay}" />
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2">
+                                                            <TextBlock Text="D₀ (28 bit sau)" Style="{StaticResource FieldLabel}"
+                                                                       HorizontalAlignment="Left" Margin="0,2,0,4" />
+                                                            <TextBox Style="{StaticResource ReadOnlyValue}"
+                                                                     Text="{Binding D0Hex, Mode=OneWay}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock Text="16 khoá con K₁..K₁₆ (48 bit mỗi vòng)" Style="{StaticResource SectionText}" />
+                                <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,10"
+                                           Text="Ở mỗi vòng, Cᵢ và Dᵢ dịch vòng trái 1 bit (vòng 1, 2, 9, 16) hoặc 2 bit (các vòng còn lại), rồi 56 bit ghép lại đi qua PC-2 để lấy 48 bit khoá con. Giải mã dùng đúng 16 khoá con này theo thứ tự ngược, từ K₁₆ về K₁." />
+
+                                <DataGrid Style="{StaticResource TraceGrid}" MaxHeight="340"
+                                          ItemsSource="{Binding Subkeys}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Khoá con" Width="76" Binding="{Binding RoundLabel}" />
+                                        <DataGridTextColumn Header="Dịch trái" Width="76" Binding="{Binding ShiftBits}" />
+                                        <DataGridTextColumn Header="Cᵢ (28 bit)" Width="92" Binding="{Binding C28Hex}" />
+                                        <DataGridTextColumn Header="Dᵢ (28 bit)" Width="92" Binding="{Binding D28Hex}" />
+                                        <DataGridTextColumn Header="Kᵢ (Hex)" Width="128" Binding="{Binding SubkeyHex}" />
+                                        <DataGridTextColumn Header="Kᵢ (48 bit, 8 cụm 6 bit)" Width="*"
+                                                            Binding="{Binding SubkeyGroupedBits}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ==================================================== 2. Mã hoá và giải mã -->
+            <TabItem Header="2 · Mã hoá và giải mã">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel MaxWidth="1180" HorizontalAlignment="Left" Margin="0,0,0,10">
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Cột trái: Mã hoá -->
+                            <Border Grid.Column="0" Style="{StaticResource Card}" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <TextBlock Text="Mã hoá" Style="{StaticResource SectionText}" />
+                                    <TextBlock Style="{StaticResource BodyText}" Margin="0,4,0,10"
+                                               Text="Văn bản UTF-8 được đệm PKCS#7 lên bội số của 8 byte rồi mã hoá từng khối 64 bit độc lập. Mã hoá xong, bản mã Base64 tự chuyển sang cột Giải mã bên phải." />
+
+                                    <TextBlock Text="Bản rõ (UTF-8)" Style="{StaticResource FieldLabel}"
+                                               HorizontalAlignment="Left" Margin="0,0,0,4" />
+                                    <TextBox Style="{StaticResource InputBox}" Height="82" Margin="0,0,0,10"
+                                             AcceptsReturn="True" TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                                             Text="{Binding EncryptInput, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <WrapPanel>
+                                        <Button Content="Mã hoá" Style="{StaticResource PrimaryButton}"
+                                                Margin="0,0,8,8" Command="{Binding EncryptCommand}" />
+                                        <Button Content="Tải bản rõ" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,8" Command="{Binding LoadPlainTextFileCommand}" />
+                                        <Button Content="Lưu bản mã" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,8" Command="{Binding SaveCipherFileCommand}" />
+                                        <Button Content="Sao chép bản mã" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,8" Command="{Binding CopyEncryptOutputCommand}" />
+                                    </WrapPanel>
+
+                                    <Border Style="{StaticResource DangerBanner}" Margin="0,2,0,8"
+                                            Visibility="{Binding EncryptError, Converter={StaticResource EmptyToCollapsed}}">
+                                        <TextBlock Text="{Binding EncryptError}" Style="{StaticResource ErrorText}" />
+                                    </Border>
+
+                                    <TextBlock Text="Dữ liệu sau đệm PKCS#7 (Hex, bội số của 8 byte)"
+                                               Style="{StaticResource FieldLabel}" HorizontalAlignment="Left"
+                                               Margin="0,4,0,4" />
+                                    <TextBox Style="{StaticResource ReadOnlyValue}"
+                                             Text="{Binding EncryptPaddedHex, Mode=OneWay}" />
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,4,0,6">
+                                        <TextBlock Text="Xem bản mã" Style="{StaticResource FieldLabel}" />
+                                        <RadioButton GroupName="DesCipherFormat" Style="{StaticResource SegmentChip}"
+                                                     Content="Base64"
+                                                     IsChecked="{Binding CipherDisplayFormat, Converter={StaticResource ValueEquals}, ConverterParameter=Base64}" />
+                                        <RadioButton GroupName="DesCipherFormat" Style="{StaticResource SegmentChip}"
+                                                     Content="Hex"
+                                                     IsChecked="{Binding CipherDisplayFormat, Converter={StaticResource ValueEquals}, ConverterParameter=Hex}" />
+                                    </StackPanel>
+
+                                    <TextBox Style="{StaticResource ReadOnlyValue}" MaxHeight="96"
+                                             Text="{Binding EncryptOutputView, Mode=OneWay}" />
+
+                                    <Border Style="{StaticResource WarningBanner}" Margin="0,4,0,0"
+                                            Visibility="{Binding EncryptWarning, Converter={StaticResource EmptyToCollapsed}}">
+                                        <TextBlock Style="{StaticResource BodyText}"
+                                                   Text="{Binding EncryptWarning}" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Cột phải: Giải mã -->
+                            <Border Grid.Column="2" Style="{StaticResource Card}" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <TextBlock Text="Giải mã" Style="{StaticResource SectionText}" />
+                                    <TextBlock Style="{StaticResource BodyText}" Margin="0,4,0,10"
+                                               Text="Dùng lại mạng Feistel 16 vòng với khoá con theo thứ tự ngược (K₁₆ về K₁), rồi kiểm tra và bỏ phần đệm PKCS#7 để ra bản rõ." />
+
+                                    <TextBlock Text="Bản mã (Base64)" Style="{StaticResource FieldLabel}"
+                                               HorizontalAlignment="Left" Margin="0,0,0,4" />
+                                    <TextBox Style="{StaticResource MonoBox}" Height="82" Margin="0,0,0,10"
+                                             Text="{Binding DecryptInput, UpdateSourceTrigger=PropertyChanged}" />
+
+                                    <WrapPanel>
+                                        <Button Content="Giải mã" Style="{StaticResource PrimaryButton}"
+                                                Margin="0,0,8,8" Command="{Binding DecryptCommand}" />
+                                        <Button Content="Tải bản mã" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,8" Command="{Binding LoadCipherFileCommand}" />
+                                        <Button Content="Sao chép bản rõ" Style="{StaticResource GhostButton}"
+                                                Margin="0,0,8,8" Command="{Binding CopyDecryptOutputCommand}" />
+                                    </WrapPanel>
+
+                                    <Border Style="{StaticResource DangerBanner}" Margin="0,2,0,8"
+                                            Visibility="{Binding DecryptError, Converter={StaticResource EmptyToCollapsed}}">
+                                        <TextBlock Text="{Binding DecryptError}" Style="{StaticResource ErrorText}" />
+                                    </Border>
+
+                                    <TextBlock Text="Dữ liệu giải mã trước khi bỏ đệm PKCS#7 (Hex)"
+                                               Style="{StaticResource FieldLabel}" HorizontalAlignment="Left"
+                                               Margin="0,4,0,4" />
+                                    <TextBox Style="{StaticResource ReadOnlyValue}"
+                                             Text="{Binding DecryptPaddedHex, Mode=OneWay}" />
+
+                                    <TextBlock Text="Bản rõ khôi phục (UTF-8)" Style="{StaticResource FieldLabel}"
+                                               HorizontalAlignment="Left" Margin="0,4,0,4" />
+                                    <TextBox Style="{StaticResource ReadOnlyValue}" MaxHeight="96"
+                                             Text="{Binding DecryptOutput, Mode=OneWay}" />
+
+                                    <Border Style="{StaticResource WarningBanner}" Margin="0,4,0,0"
+                                            Visibility="{Binding DecryptWarning, Converter={StaticResource EmptyToCollapsed}}">
+                                        <TextBlock Style="{StaticResource BodyText}"
+                                                   Text="{Binding DecryptWarning}" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Vết từng khối 64-bit và 16 vòng Feistel -->
+                        <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                            <StackPanel>
+                                <TextBlock Text="{Binding TraceTitle}" Style="{StaticResource SectionText}" />
+                                <TextBlock Style="{StaticResource CaptionText}" Margin="0,4,0,10"
+                                           Text="Chọn một khối 64 bit ở bảng trên để xem IP, 16 vòng Feistel và IP⁻¹. Chọn tiếp một vòng để xem hàm f của vòng đó: mở rộng E, XOR khoá con, tra 8 hộp S₁..S₈ và hoán vị P." />
+
+                                <DataGrid Style="{StaticResource TraceGrid}" MaxHeight="170"
+                                          ItemsSource="{Binding BlockTraces}"
+                                          SelectedItem="{Binding SelectedBlock}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Khối" Width="56" Binding="{Binding BlockIndex}" />
+                                        <DataGridTextColumn Header="Nội dung" Width="180" Binding="{Binding InputPreview}" />
+                                        <DataGridTextColumn Header="Đầu vào (64-bit Hex)" Width="*" Binding="{Binding InputHex}" />
+                                        <DataGridTextColumn Header="Đầu ra (64-bit Hex)" Width="*" Binding="{Binding OutputHex}" />
+                                        <DataGridCheckBoxColumn Header="Đệm" Width="54" Binding="{Binding HasPadding}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <ContentControl Content="{Binding SelectedBlock}">
+                                    <ContentControl.ContentTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{StaticResource SurfaceAltBrush}"
+                                                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                                    CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
+                                                <WrapPanel>
+                                                    <TextBlock Style="{StaticResource MonoText}" Margin="0,0,18,4">
+                                                        <Run Text="IP:" FontWeight="Bold" />
+                                                        <Run Text="{Binding AfterIpHex, Mode=OneWay}" />
+                                                        <Run Text=" (L₀ = " Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding L0Hex, Mode=OneWay}" />
+                                                        <Run Text=", R₀ = " Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding R0Hex, Mode=OneWay}" />
+                                                        <Run Text=")" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                    </TextBlock>
+                                                    <TextBlock Style="{StaticResource MonoText}" Margin="0,0,0,4">
+                                                        <Run Text="Pre-output (R₁₆‖L₁₆):" FontWeight="Bold" />
+                                                        <Run Text="{Binding PreOutputHex, Mode=OneWay}" />
+                                                        <Run Text=" → IP⁻¹ → " Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding OutputHex, Mode=OneWay}" FontWeight="Bold" />
+                                                    </TextBlock>
+                                                </WrapPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ContentControl.ContentTemplate>
+                                </ContentControl>
+
+                                <TextBlock Text="16 vòng Feistel của khối đang chọn"
+                                           Style="{StaticResource SectionText}" Margin="0,14,0,8" />
+
+                                <DataGrid Style="{StaticResource TraceGrid}" MaxHeight="260"
+                                          ItemsSource="{Binding RoundTraces}"
+                                          SelectedItem="{Binding SelectedRound}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="Vòng" Width="54" Binding="{Binding Round}" />
+                                        <DataGridTextColumn Header="Khoá" Width="58" Binding="{Binding SubkeyLabel}" />
+                                        <DataGridTextColumn Header="Kᵢ (48 bit)" Width="120" Binding="{Binding SubkeyHex}" />
+                                        <DataGridTextColumn Header="L vào" Width="*" Binding="{Binding LeftInHex}" />
+                                        <DataGridTextColumn Header="R vào" Width="*" Binding="{Binding RightInHex}" />
+                                        <DataGridTextColumn Header="f(R, K)" Width="*" Binding="{Binding FunctionOutHex}" />
+                                        <DataGridTextColumn Header="L ra" Width="*" Binding="{Binding LeftOutHex}" />
+                                        <DataGridTextColumn Header="R ra" Width="*" Binding="{Binding RightOutHex}" />
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <!-- Băng xanh giải thích bằng lời vòng Feistel đang chọn -->
+                                <ContentControl Style="{StaticResource MarchingInfoBanner}" Margin="0,12,0,0"
+                                                Visibility="{Binding RoundExplanation, Converter={StaticResource EmptyToCollapsed}}">
+                                    <TextBlock Style="{StaticResource BodyText}" Text="{Binding RoundExplanation}" />
+                                </ContentControl>
+
+                                <!-- Chi tiết bên trong hàm Feistel f(R, K) của vòng đang chọn -->
+                                <ContentControl Content="{Binding SelectedRound}">
+                                    <ContentControl.ContentTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{StaticResource SurfaceAltBrush}"
+                                                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                                                    CornerRadius="8" Padding="14,12" Margin="0,12,0,0">
+                                                <StackPanel>
+                                                    <TextBlock Style="{StaticResource SectionText}"
+                                                               Text="Chi tiết hàm Feistel f(Rᵢ₋₁, K): Mở rộng E → XOR khoá con → 8 hộp S₁..S₈ → Hoán vị P" />
+
+                                                    <Grid Margin="0,10,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="140" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+
+                                                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabel}"
+                                                                   Text="E(Rᵢ₋₁) (48 bit)" />
+                                                        <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource MonoText}"
+                                                                   Margin="0,2" Text="{Binding ExpandedRightBits, Mode=OneWay}" />
+
+                                                        <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabel}"
+                                                                   Text="Khoá con K (48 bit)" />
+                                                        <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource MonoText}"
+                                                                   Margin="0,2" Text="{Binding SubkeyBits, Mode=OneWay}" />
+
+                                                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabel}"
+                                                                   Text="B = E(Rᵢ₋₁) ⊕ K" />
+                                                        <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource MonoText}"
+                                                                   FontWeight="SemiBold" Margin="0,2"
+                                                                   Text="{Binding XoredBits, Mode=OneWay}" />
+                                                    </Grid>
+
+                                                    <ItemsControl ItemsSource="{Binding SBoxSteps}" Margin="0,12,0,0">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <UniformGrid Columns="4" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Background="{StaticResource SurfaceBrush}"
+                                                                        BorderBrush="{StaticResource BorderBrush}"
+                                                                        BorderThickness="1" CornerRadius="6"
+                                                                        Padding="10,8" Margin="0,0,8,8">
+                                                                    <StackPanel>
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <TextBlock Text="{Binding BoxLabel}"
+                                                                                       FontWeight="Bold" FontSize="12.5"
+                                                                                       Foreground="{StaticResource PrimaryBrush}" />
+                                                                            <TextBlock Text=" · " Foreground="{StaticResource TextMutedBrush}" />
+                                                                            <TextBlock Text="{Binding InputBits}"
+                                                                                       Style="{StaticResource MonoText}"
+                                                                                       FontWeight="SemiBold" />
+                                                                        </StackPanel>
+                                                                        <TextBlock Text="{Binding LookupSummary}"
+                                                                                   Style="{StaticResource CaptionText}"
+                                                                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                                                                   Margin="0,4,0,0" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+
+                                                    <TextBlock Style="{StaticResource MonoText}" Margin="0,4,0,0">
+                                                        <Run Text="Ghép 8 hộp S (32 bit): " Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding SBoxOutHex, Mode=OneWay}" FontWeight="SemiBold" />
+                                                        <Run Text="   →   Hoán vị P → f(R, K): " Foreground="{StaticResource TextSecondaryBrush}" />
+                                                        <Run Text="{Binding FunctionOutHex, Mode=OneWay}" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}" />
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ContentControl.ContentTemplate>
+                                </ContentControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>
